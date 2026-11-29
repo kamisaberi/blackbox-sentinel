@@ -267,10 +267,13 @@ bool cmd_pack_dir(const std::string &dir_str, const std::string &key_override)
 
     std::string clean_hex_key = extract_pubkey_from_privkey_hex(key_path);
 
-    SavedCredentials saved = load_saved_credentials();
-    if (!saved.author_public_key.empty())
+    if (clean_hex_key.empty())
     {
-        clean_hex_key = saved.author_public_key;
+        SavedCredentials saved = load_saved_credentials();
+        if (!saved.author_public_key.empty())
+        {
+            clean_hex_key = saved.author_public_key;
+        }
     }
 
     // 2. Read and auto-inject 64-char Hex author_public_key and slug into manifest if missing
