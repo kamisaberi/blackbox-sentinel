@@ -387,7 +387,7 @@ int cmd_sbom_test_drift()
     std::cout << "\033[1;37m   ARYORITHM LIVE-SBOM: MEMORY DRIFT & FILELESS SHELLCODE TEST DRILL             \033[0m\n";
     std::cout << "\033[1;36m================================================================================\033[0m\n";
 
-    std::cout << "[*] Spawning sandboxed child process to simulate unauthorized PROT_EXEC injection...\n";
+    std::cout << "[*] Spawning sandboxed child process to simulate unauthorized PROT_EXEC injection...\n" << std::flush;
 
     pid_t pid = fork();
     if (pid == 0)

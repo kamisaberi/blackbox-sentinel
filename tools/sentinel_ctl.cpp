@@ -309,6 +309,8 @@ int main(int argc, char *argv[])
             return cmd_sbom_status();
         if (sub == "test-drift")
             return cmd_sbom_test_drift();
+        if (sub == "attest")
+            return cmd_sbom_attest();
     }
     if (cmd == "trism" && argc >= 3)
     {
@@ -513,10 +515,6 @@ int main(int argc, char *argv[])
         // Add inside main() under 'if (cmd == "blueprint")':
         if (sub == "pull" && argc >= 4)
             return cmd_blueprint_pull(argv[3]);
-
-        // Add inside main() under 'if (cmd == "sbom")':
-        if (sub == "attest")
-            return cmd_sbom_attest();
 
         // Update inside main() under 'if (cmd == "trism")':
         if (sub == "policy")

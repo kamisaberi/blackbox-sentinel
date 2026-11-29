@@ -710,13 +710,25 @@ int cmd_slab_stream(const fs::path &slab_path, uint16_t port)
     std::cout << "\033[1;36m[*] Blasting zero-copy SLAB stream from " << slab_path.filename().string()
               << " to 127.0.0.1:" << port << "...\033[0m\n";
 
-    char buffer[4096];
+    char buffer[4112];
     size_t records = 0;
     auto t_start = std::chrono::steady_clock::now();
 
-    while (file.read(buffer, 144))
+    while (file.read(buffer, 16))
     {
-        sendto(sock, buffer, 144, 0, (struct sockaddr *)&dest, sizeof(dest));
+        uint32_t raw_magic = 0, raw_dim = 0;
+        std::memcpy(&raw_magic, buffer, 4);
+        std::memcpy(&raw_dim, buffer + 12, 4);
+        uint32_t magic = ntohl(raw_magic);
+        uint32_t dim = ntohl(raw_dim);
+        if (magic != 0x534C4142 || dim == 0 || dim > 1024)
+            break;
+
+        size_t payload_bytes = static_cast<size_t>(dim) * 4;
+        if (!file.read(buffer + 16, payload_bytes))
+            break;
+
+        sendto(sock, buffer, 16 + payload_bytes, 0, (struct sockaddr *)&dest, sizeof(dest));
         records++;
     }
     close(sock);
