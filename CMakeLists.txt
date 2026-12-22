@@ -5,10 +5,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# Optimization Flags
 add_compile_options(-O3 -Wall -Wextra -pthread -march=native)
 
-# RPATH Settings so binaries find libblackbox.so and libxinfer.so at runtime
 set(CMAKE_SKIP_BUILD_RPATH FALSE)
 set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
 set(CMAKE_INSTALL_RPATH "/usr/local/lib")
@@ -412,3 +410,16 @@ target_link_libraries(test_ebpf_vaccine_f15 PRIVATE
     Threads::Threads
 )
 add_test(NAME TestEbpfVaccineF15 COMMAND test_ebpf_vaccine_f15)
+
+add_executable(test_active_deception_c6
+    examples/07_test_active_deception_c6.cpp
+)
+add_dependencies(test_active_deception_c6 sentinel_plugin_active_deception)
+target_compile_definitions(test_active_deception_c6 PRIVATE
+    ACTIVE_DECEPTION_PLUGIN_PATH="$<TARGET_FILE:sentinel_plugin_active_deception>"
+)
+target_link_libraries(test_active_deception_c6 PRIVATE
+    blackbox::blackbox
+    ${CMAKE_DL_LIBS}
+)
+add_test(NAME TestActiveDeceptionC6 COMMAND test_active_deception_c6)
