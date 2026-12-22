@@ -423,3 +423,15 @@ target_link_libraries(test_active_deception_c6 PRIVATE
     ${CMAKE_DL_LIBS}
 )
 add_test(NAME TestActiveDeceptionC6 COMMAND test_active_deception_c6)
+
+add_executable(test_b1_b6_offline
+    examples/08_test_b1_b6_offline.cpp
+    ${PROTO_GEN_SRCS}
+)
+target_link_libraries(test_b1_b6_offline PRIVATE
+    sentinel_module_ai_trism
+    blackbox::blackbox
+    protobuf::libprotobuf
+    Threads::Threads
+)
+add_test(NAME TestB1B6Offline COMMAND test_b1_b6_offline)
