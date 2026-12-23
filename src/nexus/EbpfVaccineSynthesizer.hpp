@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <memory>
+#include <numeric>
 #include <openssl/evp.h>
 #include <span>
 #include <sstream>
@@ -179,7 +180,6 @@ public:
         return art;
     }
 
-    // Authentic OpenSSL Ed25519 signature over sha256_hex + ebpf_c_source
     static bool sign_ed25519(DistilledVaccineArtifact& art, EVP_PKEY* ed25519_priv) {
         if (!art.ok || !ed25519_priv || art.spkg_envelope.size() < SPKG_HEADER_LEN + 64U) {
             return false;
@@ -203,7 +203,7 @@ public:
         art.ed25519_signature = std::move(sig);
         art.signed_ed25519 = true;
         art.spkg_envelope.resize(SPKG_HEADER_LEN + 64U + art.ebpf_c_source.size());
-        art.spkg_envelope[8] |= 0x01U; // bit0 = Ed25519 signed
+        art.spkg_envelope[8] |= 0x01U;
         art.spkg_envelope.insert(art.spkg_envelope.end(),
                                  art.ed25519_signature.begin(),
                                  art.ed25519_signature.end());
