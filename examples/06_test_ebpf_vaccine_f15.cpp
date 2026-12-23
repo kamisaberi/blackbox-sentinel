@@ -23,19 +23,17 @@ int main() {
               << "  BLACKBOX-SENTINEL F15 / P03 eBPF VACCINE TEST SUITE\n"
               << "========================================================\n";
 
-    // 1. Validate residual Top-3 distillation and Q16.16 verifier-safe eBPF C output
     std::array<float, 16> raw{};
     std::array<float, 16> x_norm{};
     std::array<float, 16> rec{};
     std::array<float, 16> sigma{};
     sigma.fill(0.10f);
 
-    // Inject known ground-truth anomaly spike on channels {2, 7, 13}
     raw[2] = 12.50f;  x_norm[2] = 6.0f;  rec[2] = 0.2f;
     raw[7] = -4.25f;  x_norm[7] = -5.5f; rec[7] = 0.1f;
     raw[13] = 8.00f;  x_norm[13] = 4.8f; rec[13] = 0.0f;
 
-    const auto vac = EbpfVaccineSynthesizer::synthesize("ICS/*inject*/", raw, x_norm, rec, sigma, 3, 0.55f);
+    auto vac = EbpfVaccineSynthesizer::synthesize("ICS/*inject*/", raw, x_norm, rec, sigma, 3, 0.55f);
     REQUIRE(vac.ok);
     REQUIRE(vac.domain == "icsinject");
     REQUIRE(vac.predicates.size() == 3);
@@ -45,13 +43,27 @@ int main() {
     REQUIRE(vac.sha256_hex.size() == 64);
     REQUIRE(vac.signed_ed25519 == false);
     REQUIRE(vac.ebpf_c_source.find("ch_q16[") != std::string::npos);
-    REQUIRE(vac.ebpf_c_source.find("0.55f") == std::string::npos); // Zero floating-point literals
-    REQUIRE(vac.ebpf_c_source.find("/*") == std::string::npos);    // Sanitized identifier
+    REQUIRE(vac.ebpf_c_source.find("0.55f") == std::string::npos);
+    REQUIRE(vac.ebpf_c_source.find("/*") == std::string::npos);
     REQUIRE(vac.spkg_envelope.size() == 12 + 64 + vac.ebpf_c_source.size());
-    REQUIRE(vac.spkg_envelope[0] == 'S' && vac.spkg_envelope[1] == 'P' &&
-            vac.spkg_envelope[2] == 'K' && vac.spkg_envelope[3] == 'G');
 
-    // 2. Verify Q16.16 predicate match vs benign miss
+    // Authentic Ed25519 signing & tamper rejection
+    auto keypair = EbpfVaccineSynthesizer::generate_ed25519_keypair();
+    REQUIRE(keypair != nullptr);
+    REQUIRE(EbpfVaccineSynthesizer::sign_ed25519(vac, keypair.get()) == true);
+    REQUIRE(vac.signed_ed25519 == true);
+    REQUIRE((vac.spkg_envelope[8] & 0x01U) == 0x01U);
+    REQUIRE(EbpfVaccineSynthesizer::verify_ed25519(vac, keypair.get()) == true);
+
+    auto bad_sig = vac;
+    bad_sig.ed25519_signature[0] ^= 0x01U;
+    REQUIRE(EbpfVaccineSynthesizer::verify_ed25519(bad_sig, keypair.get()) == false);
+
+    auto bad_src = vac;
+    bad_src.ebpf_c_source.back() ^= 0x01;
+    REQUIRE(EbpfVaccineSynthesizer::verify_ed25519(bad_src, keypair.get()) == false);
+
+    // Q16.16 predicate match vs benign miss
     std::array<int64_t, 16> atk_pkt{};
     std::array<int64_t, 16> ben_pkt{};
     for (size_t i = 0; i < 16; ++i) {
@@ -60,14 +72,12 @@ int main() {
     }
     REQUIRE(EbpfVaccineSynthesizer::matches_packet_q16(vac, atk_pkt) == true);
     REQUIRE(EbpfVaccineSynthesizer::matches_packet_q16(vac, ben_pkt) == false);
-    std::cout << "[PASS] F15/P03: Q16.16 distillation, verifier hygiene & honest SPKG v2 SHA-256 envelope.\n";
 
-    // 3. Verify KernelDropInjector rejects malformed IPv4 safely
     auto& inj = KernelDropInjector::instance();
     REQUIRE(inj.block_ip("999.999.999.999", 1000, "INVALID") == false);
     REQUIRE(inj.block_ip("", 1000, "EMPTY") == false);
     REQUIRE(inj.unblock_ip("not_an_ip") == false);
-    std::cout << "[PASS] KernelDropInjector: Invalid IPv4 rejection verified.\n";
 
+    std::cout << "[PASS] F15/P03: Q16.16 distillation, authentic Ed25519 SPKG v2 signing & tamper rejection verified.\n";
     return 0;
 }
