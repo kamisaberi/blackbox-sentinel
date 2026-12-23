@@ -1,4 +1,8 @@
 #include "PluginSupervisor.hpp"
+#if defined(SENTINEL_HAS_CENTURY_PILLARS)
+#include <century/cartridge_dispatch.hpp>
+#endif
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 
@@ -69,6 +73,50 @@ static void extract_packet_origin(const SentinelRawPacket& packet, std::string& 
 
 SentinelDissectorResult PluginSupervisor::evaluate_frame(const SentinelRawPacket& packet) {
     total_frames_.fetch_add(1, std::memory_order_relaxed);
+
+#if defined(SENTINEL_HAS_CENTURY_PILLARS)
+    // Core Platform Host Century Dispatch (P05-P09, P11, P15, P16, P50, P100) + malformed CART veto
+    namespace cd = sentinel::century::dispatch;
+    if (packet.data && cd::is_cart_frame(packet.data, packet.length)) {
+        cd::DecodedFrame frame{};
+        const auto ds = cd::decode_cart_frame(packet.data, packet.length, frame);
+        if (ds == cd::DecodeStatus::MALFORMED) {
+            total_drops_.fetch_add(1, std::memory_order_relaxed);
+            SentinelDissectorResult mal{};
+            mal.verdict = SENTINEL_VERDICT_KERNEL_DROP;
+            mal.rule_id = 0xCA00U;
+            mal.threat_score = 950U;
+            std::strncpy(mal.threat_name, "CORE_MALFORMED_CART_FRAME", sizeof(mal.threat_name) - 1U);
+            mal.threat_name[sizeof(mal.threat_name) - 1U] = '\0';
+            return mal;
+        }
+        bool core_safe = false;
+        if (cd::dispatch_core_pillars(frame, core_safe)) {
+            if (!core_safe) {
+                total_drops_.fetch_add(1, std::memory_order_relaxed);
+                SentinelDissectorResult drop{};
+                drop.verdict = SENTINEL_VERDICT_KERNEL_DROP;
+                drop.rule_id = frame.pillar_id;
+                drop.threat_score = 990U;
+                std::strncpy(drop.threat_name, "CORE_PILLAR_INVARIANT_BREACH", sizeof(drop.threat_name) - 1U);
+                drop.threat_name[sizeof(drop.threat_name) - 1U] = '\0';
+                if (host_iface_.emit_metric_counter) {
+                    host_iface_.emit_metric_counter("core_century_pillar_trips", 1ULL);
+                }
+                if (threat_reporter_) {
+                    std::string attacker_ip;
+                    uint32_t port = 0;
+                    extract_packet_origin(packet, attacker_ip, port);
+                    threat_reporter_(attacker_ip, port, drop.rule_id);
+                }
+                return drop;
+            }
+            SentinelDissectorResult pass{};
+            pass.verdict = SENTINEL_VERDICT_PASS;
+            return pass;
+        }
+    }
+#endif
 
     SentinelDissectorResult res = native_loader_.dispatch_packet(packet);
     if (res.verdict == SENTINEL_VERDICT_KERNEL_DROP) {
