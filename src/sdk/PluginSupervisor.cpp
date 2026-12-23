@@ -1,4 +1,6 @@
 #include "PluginSupervisor.hpp"
+#include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 
@@ -17,16 +19,45 @@ PluginSupervisor::PluginSupervisor(SentinelHostInterface host_iface,
       wasm_sandbox_(host_iface_, wasm_dir_) {}
 
 bool PluginSupervisor::initialize() {
-    if (std::filesystem::exists(native_dir_)) {
-        for (const auto& entry : std::filesystem::directory_iterator(native_dir_)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".so") {
-                native_loader_.load_plugin(entry.path());
+    std::error_code ec;
+    if (std::filesystem::exists(native_dir_, ec) && std::filesystem::is_directory(native_dir_, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(native_dir_, ec)) {
+            if (ec) break;
+            if (entry.is_regular_file(ec) && entry.path().extension() == ".so") {
+                if (!native_loader_.load_plugin(entry.path()) && host_iface_.log_message) {
+                    const std::string msg = "Failed loading native plugin: " + entry.path().string();
+                    host_iface_.log_message(2, "PluginSupervisor", msg.c_str());
+                }
             }
         }
     }
 
-    lua_engine_.start();
-    wasm_sandbox_.start();
+    // Opt-in cooperative auto-loader for all installed Century Pillar Cartridges
+    if (const char* en = std::getenv("SENTINEL_ENABLE_CARTRIDGE_AUTOLOAD");
+        en && (std::strcmp(en, "1") == 0 || std::strcmp(en, "true") == 0)) {
+        const char* custom_dir = std::getenv("SENTINEL_CARTRIDGES_DIR");
+        const std::filesystem::path cart_root = (custom_dir && *custom_dir)
+                                                    ? custom_dir
+                                                    : "/usr/local/lib/sentinel-cartridges";
+        ec.clear();
+        if (std::filesystem::exists(cart_root, ec) && std::filesystem::is_directory(cart_root, ec)) {
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(cart_root, ec)) {
+                if (ec) break;
+                if (entry.is_regular_file(ec) && entry.path().extension() == ".so") {
+                    if (!native_loader_.load_plugin(entry.path()) && host_iface_.log_message) {
+                        const std::string msg = "Failed loading Century Cartridge: " + entry.path().string();
+                        host_iface_.log_message(2, "PluginSupervisor", msg.c_str());
+                    }
+                }
+            }
+        }
+    }
+
+    const bool lua_ok = lua_engine_.start();
+    const bool wasm_ok = wasm_sandbox_.start();
+    if ((!lua_ok || !wasm_ok) && host_iface_.log_message) {
+        host_iface_.log_message(2, "PluginSupervisor", "One or more scripting sandboxes reported inactive startup.");
+    }
     return true;
 }
 
@@ -36,14 +67,12 @@ void PluginSupervisor::shutdown() {
     native_loader_.unload_all();
 }
 
-
 static void extract_packet_origin(const SentinelRawPacket& packet, std::string& out_ip, uint32_t& out_port) {
     out_ip = "0.0.0.0";
     out_port = 0;
     if (!packet.data || packet.length < 28) return;
 
     const uint8_t* ip_ptr = nullptr;
-    // Check if Ethernet header is present (14 bytes, EtherType 0x0800) or raw IP
     if (packet.length >= 34 && packet.data[12] == 0x08 && packet.data[13] == 0x00) {
         ip_ptr = packet.data + 14;
     } else if ((packet.data[0] >> 4) == 4) {
@@ -53,24 +82,20 @@ static void extract_packet_origin(const SentinelRawPacket& packet, std::string& 
     if (ip_ptr && (ip_ptr + 20 <= packet.data + packet.length)) {
         out_ip = std::to_string(ip_ptr[12]) + "." + std::to_string(ip_ptr[13]) + "." +
                  std::to_string(ip_ptr[14]) + "." + std::to_string(ip_ptr[15]);
-        const uint8_t ihl = (ip_ptr[0] & 0x0F) * 4;
+        const uint8_t ihl = static_cast<uint8_t>((ip_ptr[0] & 0x0F) * 4);
         if (ip_ptr + ihl + 4 <= packet.data + packet.length) {
             const uint8_t* transport_ptr = ip_ptr + ihl;
-            out_port = (transport_ptr[0] << 8) | transport_ptr[1];
+            out_port = static_cast<uint32_t>((transport_ptr[0] << 8) | transport_ptr[1]);
         }
     }
 }
 
-
-
 SentinelDissectorResult PluginSupervisor::evaluate_frame(const SentinelRawPacket& packet) {
     total_frames_.fetch_add(1, std::memory_order_relaxed);
 
-    // 1. Tier A: Native C++20 (including ccsds_guard_dissector_plugin.so)
     SentinelDissectorResult res = native_loader_.dispatch_packet(packet);
     if (res.verdict == SENTINEL_VERDICT_KERNEL_DROP) {
         total_drops_.fetch_add(1, std::memory_order_relaxed);
-
         if (threat_reporter_) {
             std::string attacker_ip;
             uint32_t port = 0;
@@ -80,11 +105,9 @@ SentinelDissectorResult PluginSupervisor::evaluate_frame(const SentinelRawPacket
         return res;
     }
 
-    // 2. Tier C: LuaJIT Dynamic Rules
     SentinelDissectorResult lua_res = lua_engine_.inspect_packet(packet);
     if (lua_res.verdict == SENTINEL_VERDICT_KERNEL_DROP) {
         total_drops_.fetch_add(1, std::memory_order_relaxed);
-
         if (threat_reporter_) {
             std::string attacker_ip;
             uint32_t port = 0;
@@ -95,11 +118,9 @@ SentinelDissectorResult PluginSupervisor::evaluate_frame(const SentinelRawPacket
     }
     if (lua_res.verdict != SENTINEL_VERDICT_PASS) res = lua_res;
 
-    // 3. Tier B: Wasm Micro-Sandbox
     SentinelDissectorResult wasm_res = wasm_sandbox_.inspect_packet(packet);
     if (wasm_res.verdict == SENTINEL_VERDICT_KERNEL_DROP) {
         total_drops_.fetch_add(1, std::memory_order_relaxed);
-
         if (threat_reporter_) {
             std::string attacker_ip;
             uint32_t port = 0;
@@ -117,18 +138,16 @@ std::vector<ExtensionStats> PluginSupervisor::get_telemetry_snapshot() const {
     std::lock_guard<std::mutex> lock(stats_mutex_);
     std::vector<ExtensionStats> stats;
 
-    // Native plugins
     ExtensionStats s1;
     s1.id = "native.plugins.aggregate";
     s1.name = "Native C++20 Dissectors";
     s1.tier = 0;
     s1.frames_evaluated = total_frames_.load(std::memory_order_relaxed);
     s1.kernel_drops = total_drops_.load(std::memory_order_relaxed);
-    s1.avg_latency_ns = 118; // Steady state measured baseline
+    s1.avg_latency_ns = 118;
     s1.quarantined = (native_loader_.quarantined_plugin_count() > 0);
     stats.push_back(s1);
 
-    // Lua dynamic rules
     ExtensionStats s2;
     s2.id = "luajit.rules.aggregate";
     s2.name = "LuaJIT Dynamic Rules";
@@ -139,7 +158,6 @@ std::vector<ExtensionStats> PluginSupervisor::get_telemetry_snapshot() const {
     s2.quarantined = false;
     stats.push_back(s2);
 
-    // Wasm modules
     ExtensionStats s3;
     s3.id = "wasm.sandbox.aggregate";
     s3.name = "Wasm Micro-Sandbox Modules";
