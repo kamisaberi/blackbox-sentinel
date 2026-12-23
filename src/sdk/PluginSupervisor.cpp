@@ -1,6 +1,4 @@
 #include "PluginSupervisor.hpp"
-#include <cstdlib>
-#include <cstring>
 #include <iomanip>
 #include <iostream>
 
@@ -27,27 +25,6 @@ bool PluginSupervisor::initialize() {
                 if (!native_loader_.load_plugin(entry.path()) && host_iface_.log_message) {
                     const std::string msg = "Failed loading native plugin: " + entry.path().string();
                     host_iface_.log_message(2, "PluginSupervisor", msg.c_str());
-                }
-            }
-        }
-    }
-
-    // Opt-in cooperative auto-loader for all installed Century Pillar Cartridges
-    if (const char* en = std::getenv("SENTINEL_ENABLE_CARTRIDGE_AUTOLOAD");
-        en && (std::strcmp(en, "1") == 0 || std::strcmp(en, "true") == 0)) {
-        const char* custom_dir = std::getenv("SENTINEL_CARTRIDGES_DIR");
-        const std::filesystem::path cart_root = (custom_dir && *custom_dir)
-                                                    ? custom_dir
-                                                    : "/usr/local/lib/sentinel-cartridges";
-        ec.clear();
-        if (std::filesystem::exists(cart_root, ec) && std::filesystem::is_directory(cart_root, ec)) {
-            for (const auto& entry : std::filesystem::recursive_directory_iterator(cart_root, ec)) {
-                if (ec) break;
-                if (entry.is_regular_file(ec) && entry.path().extension() == ".so") {
-                    if (!native_loader_.load_plugin(entry.path()) && host_iface_.log_message) {
-                        const std::string msg = "Failed loading Century Cartridge: " + entry.path().string();
-                        host_iface_.log_message(2, "PluginSupervisor", msg.c_str());
-                    }
                 }
             }
         }
