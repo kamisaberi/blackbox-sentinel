@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iomanip>
-#include <numeric>
+#include <memory>
 #include <openssl/evp.h>
 #include <span>
 #include <sstream>
@@ -32,12 +32,20 @@ struct DistilledVaccineArtifact {
     std::string                   ebpf_c_source;
     std::string                   sha256_hex;
     std::vector<uint8_t>          spkg_envelope;
-    bool                          signed_ed25519{false}; // Honest flag: unsigned until external key signs
+    std::vector<uint8_t>          ed25519_signature;
+    bool                          signed_ed25519{false};
 };
+
+struct VaccineEvpPkeyDeleter {
+    void operator()(EVP_PKEY* p) const noexcept { EVP_PKEY_free(p); }
+};
+using VaccineEvpPkeyPtr = std::unique_ptr<EVP_PKEY, VaccineEvpPkeyDeleter>;
 
 class EbpfVaccineSynthesizer {
 public:
     static constexpr double Q16_SCALE = 65536.0;
+    static constexpr size_t SPKG_HEADER_LEN = 12U;
+    static constexpr size_t ED25519_SIG_LEN = 64U;
 
     static std::string sanitize_identifier(const std::string& raw) {
         std::string out;
@@ -77,7 +85,17 @@ public:
         return ss.str();
     }
 
-    // Matches prop20 residual distillation: r_j = |x_norm[j] - rec[j]| / max(sigma_res[j], 1e-4)
+    static VaccineEvpPkeyPtr generate_ed25519_keypair() {
+        EVP_PKEY_CTX* kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
+        if (!kctx) return nullptr;
+        EVP_PKEY* raw = nullptr;
+        const bool ok = (EVP_PKEY_keygen_init(kctx) > 0) &&
+                        (EVP_PKEY_keygen(kctx, &raw) > 0) &&
+                        (raw != nullptr);
+        EVP_PKEY_CTX_free(kctx);
+        return ok ? VaccineEvpPkeyPtr(raw) : nullptr;
+    }
+
     static DistilledVaccineArtifact synthesize(
         const std::string& domain,
         std::span<const float> x_pkt1_raw,
@@ -127,7 +145,6 @@ public:
             art.predicates.push_back(p);
         }
 
-        // Emit verifier-safe Q16.16 fixed-point eBPF C filter (zero floating-point instructions)
         std::ostringstream code;
         code << "// Auto-Distilled Verifier-Safe eBPF/XDP Zero-Day Filter (F15/P03) for "
              << art.domain << "-guard\n"
@@ -152,15 +169,68 @@ public:
         art.ebpf_c_source = code.str();
         art.sha256_hex = sha256_evp_hex(art.ebpf_c_source);
 
-        // Build honest SPKG v2 envelope: magic(4) + version(4) + flags(4, bit0=signed) + sha256_hex(64) + payload
         art.spkg_envelope.clear();
-        const uint8_t header[12] = {'S', 'P', 'K', 'G', 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+        const uint8_t header[SPKG_HEADER_LEN] = {'S', 'P', 'K', 'G', 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
         art.spkg_envelope.insert(art.spkg_envelope.end(), header, header + sizeof(header));
         art.spkg_envelope.insert(art.spkg_envelope.end(), art.sha256_hex.begin(), art.sha256_hex.end());
         art.spkg_envelope.insert(art.spkg_envelope.end(), art.ebpf_c_source.begin(), art.ebpf_c_source.end());
         art.signed_ed25519 = false;
         art.ok = !art.sha256_hex.empty();
         return art;
+    }
+
+    // Authentic OpenSSL Ed25519 signature over sha256_hex + ebpf_c_source
+    static bool sign_ed25519(DistilledVaccineArtifact& art, EVP_PKEY* ed25519_priv) {
+        if (!art.ok || !ed25519_priv || art.spkg_envelope.size() < SPKG_HEADER_LEN + 64U) {
+            return false;
+        }
+        const std::string to_sign = art.sha256_hex + art.ebpf_c_source;
+        EVP_MD_CTX* md = EVP_MD_CTX_new();
+        if (!md) return false;
+
+        size_t sig_len = ED25519_SIG_LEN;
+        std::vector<uint8_t> sig(ED25519_SIG_LEN);
+        const bool ok =
+            (EVP_DigestSignInit(md, nullptr, nullptr, nullptr, ed25519_priv) == 1) &&
+            (EVP_DigestSign(md, sig.data(), &sig_len,
+                            reinterpret_cast<const unsigned char*>(to_sign.data()),
+                            to_sign.size()) == 1) &&
+            (sig_len == ED25519_SIG_LEN);
+        EVP_MD_CTX_free(md);
+
+        if (!ok) return false;
+
+        art.ed25519_signature = std::move(sig);
+        art.signed_ed25519 = true;
+        art.spkg_envelope.resize(SPKG_HEADER_LEN + 64U + art.ebpf_c_source.size());
+        art.spkg_envelope[8] |= 0x01U; // bit0 = Ed25519 signed
+        art.spkg_envelope.insert(art.spkg_envelope.end(),
+                                 art.ed25519_signature.begin(),
+                                 art.ed25519_signature.end());
+        return true;
+    }
+
+    static bool verify_ed25519(const DistilledVaccineArtifact& art, EVP_PKEY* ed25519_pub) {
+        if (!art.ok || !art.signed_ed25519 || !ed25519_pub ||
+            art.ed25519_signature.size() != ED25519_SIG_LEN) {
+            return false;
+        }
+        if (sha256_evp_hex(art.ebpf_c_source) != art.sha256_hex) {
+            return false;
+        }
+        const std::string signed_data = art.sha256_hex + art.ebpf_c_source;
+        EVP_MD_CTX* md = EVP_MD_CTX_new();
+        if (!md) return false;
+
+        const int vr = (EVP_DigestVerifyInit(md, nullptr, nullptr, nullptr, ed25519_pub) == 1)
+                           ? EVP_DigestVerify(md,
+                                              art.ed25519_signature.data(),
+                                              art.ed25519_signature.size(),
+                                              reinterpret_cast<const unsigned char*>(signed_data.data()),
+                                              signed_data.size())
+                           : 0;
+        EVP_MD_CTX_free(md);
+        return vr == 1;
     }
 
     static bool matches_packet_q16(
