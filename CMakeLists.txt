@@ -435,3 +435,22 @@ target_link_libraries(test_b1_b6_offline PRIVATE
     Threads::Threads
 )
 add_test(NAME TestB1B6Offline COMMAND test_b1_b6_offline)
+
+add_executable(test_plugin_supervisor_cartridges
+    examples/09_test_plugin_supervisor_cartridges.cpp
+    src/sdk/NativePluginLoader.cpp
+    src/sdk/LuaHotReloadEngine.cpp
+    src/sdk/WasmSandbox.cpp
+    src/sdk/PluginSupervisor.cpp
+    src/nexus/KernelDropInjector.cpp
+)
+target_link_libraries(test_plugin_supervisor_cartridges PRIVATE
+    ${LUAJIT_LIBRARIES}
+    ${BPF_LIB}
+    ${ELF_LIB}
+    OpenSSL::Crypto
+    Threads::Threads
+    ${CMAKE_DL_LIBS}
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasm3/build/source/libm3.a
+)
+add_test(NAME TestPluginSupervisorCartridges COMMAND test_plugin_supervisor_cartridges)
