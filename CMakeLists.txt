@@ -33,6 +33,8 @@ pkg_check_modules(LUAJIT REQUIRED luajit)
 find_library(BLACKBOX_LIB blackbox REQUIRED PATHS /usr/local/lib /usr/lib)
 find_library(XINFER_LIB xinfer REQUIRED PATHS /usr/local/lib /usr/lib)
 find_library(SENTINELFS_LIB sentinelfs REQUIRED PATHS /usr/local/lib /usr/lib)
+find_package(SentinelCenturyPillars QUIET PATHS /usr/local/lib/cmake/SentinelCenturyPillars)
+message(STATUS "[blackbox-sentinel] Century Pillars SDK Found: ${SentinelCenturyPillars_FOUND}")
 
 set(PROTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/proto")
 set(PROTO_SRCS
@@ -222,6 +224,10 @@ target_link_libraries(sentinel PRIVATE
     ${LUAJIT_LIBRARIES}
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasm3/build/source/libm3.a
 )
+if(SentinelCenturyPillars_FOUND)
+    target_link_libraries(sentinel PRIVATE SentinelCenturyPillars::sentinel_century_pillars)
+    target_compile_definitions(sentinel PRIVATE SENTINEL_HAS_CENTURY_PILLARS=1)
+endif()
 
 set_target_properties(sentinel PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE
@@ -349,6 +355,10 @@ target_link_libraries(test_extensibility PRIVATE
     ${CMAKE_DL_LIBS}
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasm3/build/source/libm3.a
 )
+if(SentinelCenturyPillars_FOUND)
+    target_link_libraries(test_extensibility PRIVATE SentinelCenturyPillars::sentinel_century_pillars)
+    target_compile_definitions(test_extensibility PRIVATE SENTINEL_HAS_CENTURY_PILLARS=1)
+endif()
 
 add_executable(sentinel_plugin_pack tools/sdk/sentinel_plugin_pack.cpp)
 target_link_libraries(sentinel_plugin_pack PRIVATE ${SENTINELFS_LIB} OpenSSL::Crypto)
@@ -453,4 +463,8 @@ target_link_libraries(test_plugin_supervisor_cartridges PRIVATE
     ${CMAKE_DL_LIBS}
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasm3/build/source/libm3.a
 )
+if(SentinelCenturyPillars_FOUND)
+    target_link_libraries(test_plugin_supervisor_cartridges PRIVATE SentinelCenturyPillars::sentinel_century_pillars)
+    target_compile_definitions(test_plugin_supervisor_cartridges PRIVATE SENTINEL_HAS_CENTURY_PILLARS=1)
+endif()
 add_test(NAME TestPluginSupervisorCartridges COMMAND test_plugin_supervisor_cartridges)
