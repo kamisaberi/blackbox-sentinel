@@ -1,6 +1,5 @@
 #include "em_noise_detector.hpp"
-#include <algorithm>
-#include <numeric>
+
 #include <cmath>
 
 namespace sentinel::modules::side_channel
@@ -8,23 +7,35 @@ namespace sentinel::modules::side_channel
 
     bool EMNoiseDetector::detect_sema_leakage(const std::vector<float> &bins, float threshold_snr)
     {
+        if (!std::isfinite(threshold_snr) || threshold_snr <= 0.0f)
+        {
+            return true; // Fail closed on invalid threshold.
+        }
+
         if (bins.size() < 16)
             return false;
 
-        float max_peak = *std::max_element(bins.begin(), bins.end());
-        float sum = std::accumulate(bins.begin(), bins.end(), 0.0f);
-        float noise_floor = (sum - max_peak) / static_cast<float>(bins.size() - 1);
-
-        if (noise_floor > 0.0001f)
+        double max_peak = -1.0;
+        double sum = 0.0;
+        for (float v : bins)
         {
-            float snr = 10.0f * std::log10(max_peak / noise_floor);
-            if (snr > threshold_snr)
+            if (!std::isfinite(v) || v < 0.0f)
             {
-                return true;
+                return true; // Fail closed on corrupted/negative RF spectrum bin.
             }
+            const double dv = static_cast<double>(v);
+            if (dv > max_peak) max_peak = dv;
+            sum += dv;
         }
 
-        return false;
+        const double noise_floor = (sum - max_peak) / static_cast<double>(bins.size() - 1);
+        if (noise_floor <= 1e-6)
+        {
+            return (max_peak > 1e-3); // Pure single-tone EM spike with near-zero floor.
+        }
+
+        const double snr = 10.0 * std::log10(max_peak / noise_floor);
+        return (snr > static_cast<double>(threshold_snr));
     }
 
 } // namespace sentinel::modules::side_channel
