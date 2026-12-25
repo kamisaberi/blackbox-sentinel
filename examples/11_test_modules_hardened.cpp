@@ -31,8 +31,12 @@
 #include "modules/16_cdr/pdf_sanitizer.hpp"
 #include "modules/18_cps_sec/modbus_parser.hpp"
 #include "modules/18_cps_sec/physics_validator.hpp"
+#include "modules/19_swg/outbound_proxy.hpp"
 #include "modules/20_fse/backdoor_scanner.hpp"
+#include "modules/21_side_channel/em_noise_detector.hpp"
+#include "modules/21_side_channel/power_trace_eval.hpp"
 #include "modules/24_ztna/dynamic_trust_calc.hpp"
+#include "modules/25_fdp/synthetic_id_filter.hpp"
 #include "modules/26_ddp/decoy_plc_trap.hpp"
 #include "modules/26_ddp/decoy_ssh_trap.hpp"
 #include "modules/26_ddp/honey_token_monitor.hpp"
@@ -513,11 +517,67 @@ int main()
                      "StatefulFirewall blocks SYN re-injection on ESTABLISHED flow");
     }
 
+    // 19. OutboundProxy (19_swg)
+    {
+        sentinel::modules::swg::OutboundProxy proxy;
+        std::string reason;
+        require_cond(proxy.is_unauthorized_egress(80, "169.254.169.254", reason),
+                     "OutboundProxy blocks cloud IMDS SSRF 169.254.169.254");
+        require_cond(proxy.is_unauthorized_egress(9050, "203.0.113.1", reason),
+                     "OutboundProxy blocks Tor SOCKS port 9050");
+        require_cond(proxy.is_unauthorized_egress(443, "invalid_ip!!", reason),
+                     "OutboundProxy rejects invalid destination IP literal");
+        require_cond(!proxy.is_unauthorized_egress(443, "93.184.216.34", reason),
+                     "OutboundProxy allows legitimate HTTPS IP egress");
+    }
+
+    // 20. EMNoiseDetector & PowerTraceEvaluator (21_side_channel)
+    {
+        sentinel::modules::side_channel::EMNoiseDetector em;
+        std::vector<float> flat_em(16, 1.0f);
+        require_cond(!em.detect_sema_leakage(flat_em, 25.0f),
+                     "EMNoiseDetector allows flat noise spectrum");
+        std::vector<float> nan_em(16, 1.0f);
+        nan_em[4] = std::numeric_limits<float>::quiet_NaN();
+        require_cond(em.detect_sema_leakage(nan_em, 25.0f),
+                     "EMNoiseDetector fails closed on NaN bin");
+        std::vector<float> spike_em(16, 0.01f);
+        spike_em[8] = 50.0f;
+        require_cond(em.detect_sema_leakage(spike_em, 25.0f),
+                     "EMNoiseDetector catches >25 dB SEMA leakage spike");
+
+        sentinel::modules::side_channel::PowerTraceEvaluator pte;
+        float var = 0.0f;
+        std::vector<float> clean_pw(16, 50.0f);
+        require_cond(!pte.detect_dpa_anomaly(clean_pw, var),
+                     "PowerTraceEvaluator allows steady power trace");
+        std::vector<float> nan_pw(16, 50.0f);
+        nan_pw[2] = std::numeric_limits<float>::quiet_NaN();
+        require_cond(pte.detect_dpa_anomaly(nan_pw, var),
+                     "PowerTraceEvaluator fails closed on NaN power sample");
+        std::vector<float> glitch_pw(32, 50.0f);
+        glitch_pw[0] = 51.0f;
+        glitch_pw[10] = 160.0f; // High-sigma glitch spike even with moderate mean variance
+        require_cond(pte.detect_dpa_anomaly(glitch_pw, var),
+                     "PowerTraceEvaluator catches >6-sigma fault glitch pulse");
+    }
+
+    // 21. SyntheticIDFilter (25_fdp)
+    {
+        sentinel::modules::fdp::SyntheticIDFilter fdp;
+        require_cond(fdp.evaluate_synthetic_risk({0.5f, std::numeric_limits<float>::quiet_NaN(), 0.2f, 0.1f}) >= 0.99f,
+                     "SyntheticIDFilter fails closed to 1.0 on NaN feature");
+        require_cond(fdp.evaluate_synthetic_risk({0.9f, -5.0f, 0.1f, 0.0f}) >= 0.0f,
+                     "SyntheticIDFilter clamps negative input features safely >= 0.0");
+        require_cond(fdp.evaluate_synthetic_risk({0.05f, 0.90f, 0.95f, 0.90f}) >= 0.95f,
+                     "SyntheticIDFilter flags high-risk synthetic identity");
+    }
+
     if (g_failures != 0)
     {
         std::cerr << "[-] TestModulesHardened FAILED checks: " << g_failures << std::endl;
         return 1;
     }
-    std::cout << "[+] TestModulesHardened: ALL Wave D1-D5 module assertions PASSED." << std::endl;
+    std::cout << "[+] TestModulesHardened: ALL Wave D1-D6 module assertions PASSED." << std::endl;
     return 0;
 }
