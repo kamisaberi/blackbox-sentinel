@@ -83,6 +83,8 @@ include_directories(
     ${GENERATED_PROTO_DIR}
     ${OPENSSL_INCLUDE_DIR}
     ${LUAJIT_INCLUDE_DIRS}
+)
+include_directories(SYSTEM
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasm3/source
 )
 
