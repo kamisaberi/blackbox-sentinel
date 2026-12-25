@@ -264,7 +264,7 @@ private:
 
     std::mutex mutex_;
     std::filesystem::path vault_dir_{"/var/log/sentinel/evidence"};
-    std::string prev_hash_(64, '0');
+    std::string prev_hash_{std::string(64, '0')};
     EVP_PKEY* signing_key_{nullptr};
 };
 
