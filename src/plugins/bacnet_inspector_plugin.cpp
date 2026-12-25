@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::ProtocolInspector; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Commercial Plugin] BACnet Smart Building HVAC Inspector Active (Port 47808)." << std::endl;
         return true;
     }

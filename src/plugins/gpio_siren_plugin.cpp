@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::PhysicalSecurity; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         gpio_pin_ = 18;
         std::cout << "[Sentinel Plugin] GPIO Hardware Siren Relay Active (Pin " << gpio_pin_ << ")." << std::endl;
         return true;

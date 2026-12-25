@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::ProtocolInspector; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Commercial Plugin] Encrypted Traffic Analysis (ETA) Active." << std::endl;
         return true;
     }

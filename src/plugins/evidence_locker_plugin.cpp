@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::Forensics; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Commercial Plugin] Cryptographic Chain-of-Custody Evidence Locker Active (Ed25519 Signed)." << std::endl;
         return true;
     }

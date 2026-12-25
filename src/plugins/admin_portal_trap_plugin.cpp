@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::DeceptionTrap; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Commercial Plugin] Decoy Admin Web Portal Trap Active (Port 8080)." << std::endl;
         return true;
     }

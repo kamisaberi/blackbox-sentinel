@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::ProtocolInspector; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Plugin] Siemens S7Comm & OPC UA Inspector Active (Port 102 / 4840)." << std::endl;
         return true;
     }

@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::Forensics; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Commercial Plugin] Linux Auditd Process Tree Reconstructor Active." << std::endl;
         return true;
     }

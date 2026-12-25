@@ -10,7 +10,7 @@ public:
         return sentinel::plugin::SentinelPluginType::Forensics; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         buffer_size_mb_ = 100; // 100MB rolling RAM buffer
         std::cout << "[Sentinel Plugin] Pre/Post-Breach PCAP Evidence Carver Active (Buffer: " << buffer_size_mb_ << "MB)." << std::endl;
         return true;

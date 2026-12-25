@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::ProtocolInspector; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Plugin] DNP3 & IEC 60870-5-104 Substation Inspector Active (Port 20000 / 2404)." << std::endl;
         return true;
     }

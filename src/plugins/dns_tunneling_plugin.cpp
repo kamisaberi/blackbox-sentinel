@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::ProtocolInspector; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Commercial Plugin] DNS Tunneling & DGA Anomaly Detector Active (Port 53)." << std::endl;
         return true;
     }

@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::DeceptionTrap; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Commercial Plugin] Canary File & HoneyToken Monitor Active." << std::endl;
         return true;
     }

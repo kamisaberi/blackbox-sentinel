@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::SOCBridge; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Commercial Plugin] Webhook & PagerDuty Alert Dispatcher Active." << std::endl;
         return true;
     }

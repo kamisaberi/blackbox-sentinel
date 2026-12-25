@@ -9,7 +9,7 @@ public:
         return sentinel::plugin::SentinelPluginType::PhysicalSecurity; 
     }
 
-    bool initialize(const std::string& config_json) override {
+    bool initialize([[maybe_unused]] const std::string& config_json) override {
         std::cout << "[Sentinel Plugin] RTSP Vision Perimeter Intrusion Correlator Active." << std::endl;
         return true;
     }
