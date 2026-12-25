@@ -1,11 +1,25 @@
 #include "behavior_matrix.hpp"
 
+#include <cmath>
+
 namespace sentinel::modules::ueba
 {
+    namespace
+    {
+        constexpr size_t kMaxUserProfiles = 4096;
+    } // namespace
 
     void BehaviorMatrix::update_user(const std::string &user_id, double bytes, bool is_off_hours)
     {
+        if (user_id.empty() || !std::isfinite(bytes) || bytes < 0.0)
+            return;
+
         std::lock_guard<std::mutex> lock(matrix_mutex_);
+        if (profiles_.size() >= kMaxUserProfiles && profiles_.find(user_id) == profiles_.end())
+        {
+            profiles_.erase(profiles_.begin());
+        }
+
         auto &p = profiles_[user_id];
         p.user_id = user_id;
         p.total_logins++;
