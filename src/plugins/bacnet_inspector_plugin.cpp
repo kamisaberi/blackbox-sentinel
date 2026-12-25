@@ -1,32 +1,128 @@
 #include "sentinel/plugin.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <iostream>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+
+namespace {
+
+constexpr size_t kMaxTrackedSources = 4096;
+
+bool extract_json_uint16(const std::string& json, const std::string& key, uint16_t& out) {
+    const std::string needle = "\"" + key + "\"";
+    const size_t kpos = json.find(needle);
+    if (kpos == std::string::npos) return false;
+    const size_t colon = json.find(':', kpos + needle.size());
+    if (colon == std::string::npos) return false;
+    const size_t start = json.find_first_of("0123456789", colon + 1);
+    if (start == std::string::npos) return false;
+    char* endp = nullptr;
+    const unsigned long val = std::strtoul(json.c_str() + start, &endp, 10);
+    if (endp == json.c_str() + start || val == 0 || val > 65535UL) return false;
+    out = static_cast<uint16_t>(val);
+    return true;
+}
+
+bool extract_json_float(const std::string& json, const std::string& key, float& out) {
+    const std::string needle = "\"" + key + "\"";
+    const size_t kpos = json.find(needle);
+    if (kpos == std::string::npos) return false;
+    const size_t colon = json.find(':', kpos + needle.size());
+    if (colon == std::string::npos) return false;
+    const size_t start = json.find_first_of("-0123456789.", colon + 1);
+    if (start == std::string::npos) return false;
+    char* endp = nullptr;
+    const float val = std::strtof(json.c_str() + start, &endp);
+    if (endp == json.c_str() + start || !std::isfinite(val)) return false;
+    out = val;
+    return true;
+}
+
+bool has_bacnet_risk(const std::string& d) {
+    return d.find("REINITIALIZE_DEVICE") != std::string::npos ||
+           d.find("DEVICE_COMM_CTRL") != std::string::npos ||
+           d.find("WRITE_PROPERTY") != std::string::npos ||
+           d.find("WHO_IS_FLOOD") != std::string::npos;
+}
+
+} // namespace
 
 class BACnetInspectorPlugin : public sentinel::plugin::ISentinelPlugin {
 public:
     const char* get_name() const override { return "BACnet_SmartBuilding_Inspector"; }
     const char* get_version() const override { return "1.0.0"; }
-    sentinel::plugin::SentinelPluginType get_type() const override { 
-        return sentinel::plugin::SentinelPluginType::ProtocolInspector; 
+    sentinel::plugin::SentinelPluginType get_type() const override {
+        return sentinel::plugin::SentinelPluginType::ProtocolInspector;
     }
 
-    bool initialize([[maybe_unused]] const std::string& config_json) override {
-        std::cout << "[Sentinel Commercial Plugin] BACnet Smart Building HVAC Inspector Active (Port 47808)." << std::endl;
+    bool initialize(const std::string& config_json) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        target_port_ = 47808;
+        threshold_ = 0.80f;
+        hits_by_ip_.clear();
+
+        uint16_t cfg_port = 47808;
+        if (extract_json_uint16(config_json, "port", cfg_port)) target_port_ = cfg_port;
+        float cfg_thr = 0.80f;
+        if (extract_json_float(config_json, "threshold", cfg_thr) && cfg_thr >= 0.0f && cfg_thr <= 1.0f) {
+            threshold_ = cfg_thr;
+        }
+        std::cout << "[BACnet Inspector] Active (Port " << target_port_
+                  << ", thr=" << threshold_
+                  << "; wire-rate dissection delegated to ics-guard)." << std::endl;
         return true;
     }
 
     void process_event(blackbox::SecurityEvent& event) override {
-        if (event.port == 47808) {
-            std::cout << "[BACnet Inspector] Inspected Smart Building HVAC control traffic from IP: " << event.source_ip << std::endl;
-            if (event.anomaly_score > 0.80f) {
-                std::cout << "[BACnet Alert] Unauthorized Building Control Command Detected! Triggering eBPF drop." << std::endl;
-                event.anomaly_score = 0.98f;
+        if (event.port != target_port_) return;
+
+        bool non_finite = !std::isfinite(event.anomaly_score);
+        for (float v : event.features) {
+            if (!std::isfinite(v)) {
+                non_finite = true;
+                break;
             }
         }
+
+        const bool risk = has_bacnet_risk(event.description);
+        if (!non_finite && !risk && event.anomaly_score <= threshold_) return;
+
+        uint64_t hits = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (hits_by_ip_.size() >= kMaxTrackedSources &&
+                hits_by_ip_.find(event.source_ip) == hits_by_ip_.end()) {
+                hits_by_ip_.clear();
+            }
+            hits = ++hits_by_ip_[event.source_ip];
+        }
+
+        event.anomaly_score = 0.98f;
+        event.level = blackbox::ThreatLevel::Critical;
+        if (event.description.find("BACnet Alert") == std::string::npos) {
+            event.description += non_finite
+                                     ? " [BACnet Alert: Non-Finite Telemetry]"
+                                     : " [BACnet Alert: Unauthorized Building Control]";
+        }
+        std::cout << "[BACnet Alert] Event #" << event.event_id
+                  << " src=" << event.source_ip << " hits=" << hits << std::endl;
     }
 
     void shutdown() override {
-        std::cout << "[Sentinel Commercial Plugin] BACnet Inspector Shut Down." << std::endl;
+        std::lock_guard<std::mutex> lock(mutex_);
+        hits_by_ip_.clear();
+        std::cout << "[BACnet Inspector] Shut down." << std::endl;
     }
+
+private:
+    std::mutex mutex_;
+    uint16_t target_port_{47808};
+    float threshold_{0.80f};
+    std::unordered_map<std::string, uint64_t> hits_by_ip_;
 };
 
 extern "C" {
