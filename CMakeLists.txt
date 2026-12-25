@@ -482,3 +482,20 @@ if(SentinelCenturyPillars_FOUND)
     target_compile_definitions(test_threat_correlator_frontier PRIVATE SENTINEL_HAS_CENTURY_PILLARS=1)
 endif()
 add_test(NAME TestThreatCorrelatorFrontier COMMAND test_threat_correlator_frontier)
+
+
+add_executable(test_modules_hardened
+    examples/11_test_modules_hardened.cpp
+)
+target_link_libraries(test_modules_hardened PRIVATE
+    sentinel_module_cps_sec
+    sentinel_module_ztna
+    sentinel_module_ddp
+    sentinel_module_ddos
+    sentinel_module_cdr
+    sentinel_module_rasp
+    sentinel_module_fse
+    blackbox::blackbox
+    Threads::Threads
+)
+add_test(NAME TestModulesHardened COMMAND test_modules_hardened)
