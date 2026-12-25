@@ -9,6 +9,8 @@ HoneyTokenMonitor::HoneyTokenMonitor() {
 }
 
 bool HoneyTokenMonitor::check_token_access(const std::string& payload, std::string& out_alert) {
+    if (payload.empty()) return false;
+
     std::lock_guard<std::mutex> lock(token_mutex_);
     for (const auto& token : honey_tokens_) {
         if (payload.find(token) != std::string::npos) {
