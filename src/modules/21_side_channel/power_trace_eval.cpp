@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace sentinel::modules::side_channel
 {
@@ -30,11 +31,9 @@ namespace sentinel::modules::side_channel
         const double mean = sum / n;
 
         double sq_sum = 0.0;
-        double max_dev = 0.0;
         for (float v : samples)
         {
-            const double dev = std::abs(static_cast<double>(v) - mean);
-            if (dev > max_dev) max_dev = dev;
+            const double dev = static_cast<double>(v) - mean;
             sq_sum += dev * dev;
         }
 
@@ -46,11 +45,30 @@ namespace sentinel::modules::side_channel
             return true;
         }
 
-        // Detect sharp single-cycle voltage-glitch fault-injection spikes (>6 sigma).
-        const double stddev = std::sqrt(std::max(0.0, var));
-        if (samples.size() >= 16 && stddev > 1e-4 && max_dev > 6.0 * stddev && max_dev > 25.0)
+        // Robust Hampel (Median + MAD) detector defeats Samuelson's z-score ceiling on short traces.
+        if (samples.size() >= 16)
         {
-            return true;
+            std::vector<double> sorted(samples.begin(), samples.end());
+            std::sort(sorted.begin(), sorted.end());
+            const double med = sorted[sorted.size() / 2];
+
+            std::vector<double> abs_devs;
+            abs_devs.reserve(sorted.size());
+            double max_dev_med = 0.0;
+            for (double x : sorted)
+            {
+                const double d = std::abs(x - med);
+                if (d > max_dev_med) max_dev_med = d;
+                abs_devs.push_back(d);
+            }
+            std::sort(abs_devs.begin(), abs_devs.end());
+            const double mad = abs_devs[abs_devs.size() / 2];
+            const double robust_sigma = 1.4826 * mad;
+
+            if (max_dev_med > 25.0 && max_dev_med > 6.0 * robust_sigma)
+            {
+                return true;
+            }
         }
 
         return false;
