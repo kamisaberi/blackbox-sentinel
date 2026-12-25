@@ -6,6 +6,10 @@
 #include <string>
 #include <vector>
 
+#include "modules/02_ueba/baseline_scorer.hpp"
+#include "modules/02_ueba/behavior_matrix.hpp"
+#include "modules/03_ndr/eta_fingerprinter.hpp"
+#include "modules/03_ndr/flow_analyzer.hpp"
 #include "modules/04_ids_ips/signature_matcher.hpp"
 #include "modules/04_ids_ips/xdp_packet_dropper.hpp"
 #include "modules/05_waf/api_logic_inspector.hpp"
@@ -15,6 +19,8 @@
 #include "modules/11_rasp/sql_interceptor.hpp"
 #include "modules/13_ddos/syn_flood_guard.hpp"
 #include "modules/13_ddos/udp_rate_limiter.hpp"
+#include "modules/14_ato/geo_velocity_check.hpp"
+#include "modules/14_ato/login_velocity.hpp"
 #include "modules/16_cdr/docx_sanitizer.hpp"
 #include "modules/16_cdr/pdf_sanitizer.hpp"
 #include "modules/18_cps_sec/modbus_parser.hpp"
@@ -371,11 +377,76 @@ int main()
                      "MemoryHookGuard allows clean ENDBR64+prologue");
     }
 
+    // 13. BehaviorMatrix & BaselineScorer (02_ueba)
+    {
+        sentinel::modules::ueba::BehaviorMatrix bm;
+        bm.update_user("", 100.0, false);
+        bm.update_user("alice", std::numeric_limits<double>::quiet_NaN(), false);
+        bm.update_user("alice", -50.0, false);
+        require_cond(bm.active_user_count() == 0, "BehaviorMatrix rejects empty ID, NaN, and negative bytes");
+
+        for (int i = 0; i < 6; ++i)
+        {
+            bm.update_user("alice", 1000.0, false);
+        }
+        auto prof = bm.get_profile("alice");
+        sentinel::modules::ueba::BaselineScorer bs;
+        require_cond(std::abs(bs.calculate_anomaly(prof, std::numeric_limits<double>::quiet_NaN(), false) - 1.0f) < 1e-4f,
+                     "BaselineScorer fails closed to 1.0 on NaN bytes");
+        require_cond(bs.calculate_anomaly(prof, 6000.0, true) >= 0.85f,
+                     "BaselineScorer flags off-hours + 6x volume spike");
+        require_cond(bs.calculate_anomaly(prof, 1100.0, false) < 0.10f,
+                     "BaselineScorer allows normal baseline traffic");
+    }
+
+    // 14. ETAFingerprinter & FlowAnalyzer (03_ndr)
+    {
+        sentinel::modules::ndr::ETAFingerprinter eta;
+        require_cond(eta.compute_malware_probability({0.5f, std::numeric_limits<float>::quiet_NaN(), 0.5f, 0.5f}) >= 0.90f,
+                     "ETAFingerprinter fails closed on NaN sequence");
+        require_cond(eta.compute_malware_probability({0.20f, 0.205f, 0.20f, 0.198f}) >= 0.85f,
+                     "ETAFingerprinter catches low-amplitude CV beacon");
+        require_cond(eta.compute_malware_probability({0.10f, 0.90f, 0.35f, 0.72f}) < 0.25f,
+                     "ETAFingerprinter passes high-variance normal traffic");
+
+        sentinel::modules::ndr::FlowAnalyzer fa;
+        blackbox::SecurityEvent ev_short{};
+        ev_short.features = {0.5f}; // Only 1 element; previously caused OOB read!
+        auto st = fa.extract_flow_stats(ev_short);
+        require_cond(st.packet_count == 50 && std::isfinite(st.byte_count),
+                     "FlowAnalyzer handles 1-element feature vector without OOB read");
+        auto ten = fa.build_flow_tensor(st);
+        require_cond(ten.size() == 32 && std::isfinite(ten[0]),
+                     "FlowAnalyzer builds 32-ch finite tensor");
+    }
+
+    // 15. GeoVelocityCheck & LoginVelocityTracker (14_ato)
+    {
+        sentinel::modules::ato::GeoVelocityCheck geo;
+        double speed = 0.0;
+        require_cond(!geo.is_impossible_travel("bob", 40.7128, -74.0060, speed),
+                     "GeoVelocityCheck records initial New York login");
+        require_cond(geo.is_impossible_travel("bob", 35.6762, 139.6503, speed) && speed > 950.0,
+                     "GeoVelocityCheck catches simultaneous NY -> Tokyo login (bypass fixed)");
+        require_cond(geo.is_impossible_travel("bob", 95.0, 0.0, speed),
+                     "GeoVelocityCheck fails closed on invalid latitude >90");
+
+        sentinel::modules::ato::LoginVelocityTracker lv;
+        require_cond(!lv.check_velocity("bob", "198.51.100.7", false),
+                     "LoginVelocityTracker ignores successful logins");
+        bool stuffed = false;
+        for (int i = 0; i < 11; ++i)
+        {
+            stuffed = lv.check_velocity("user_" + std::to_string(i), "198.51.100.7", true);
+        }
+        require_cond(stuffed, "LoginVelocityTracker flags >10 IP failures as credential stuffing");
+    }
+
     if (g_failures != 0)
     {
         std::cerr << "[-] TestModulesHardened FAILED checks: " << g_failures << std::endl;
         return 1;
     }
-    std::cout << "[+] TestModulesHardened: ALL Wave D1/D2/D3 module assertions PASSED." << std::endl;
+    std::cout << "[+] TestModulesHardened: ALL Wave D1-D4 module assertions PASSED." << std::endl;
     return 0;
 }
