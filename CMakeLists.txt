@@ -488,6 +488,9 @@ add_executable(test_modules_hardened
     examples/11_test_modules_hardened.cpp
 )
 target_link_libraries(test_modules_hardened PRIVATE
+    sentinel_module_swg
+    sentinel_module_side_channel
+    sentinel_module_fdp
     sentinel_module_nac
     sentinel_module_cwpp
     sentinel_module_bad
