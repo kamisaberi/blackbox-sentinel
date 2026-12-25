@@ -270,6 +270,10 @@ add_sentinel_plugin(sentinel_plugin_onvif_tamper src/plugins/onvif_tamper_plugin
 add_sentinel_plugin(sentinel_plugin_nmea_marine src/plugins/nmea_marine_plugin.cpp)
 add_sentinel_plugin(sentinel_plugin_hl7_hospital src/plugins/hl7_hospital_plugin.cpp)
 
+target_link_libraries(sentinel_plugin_evidence_locker PRIVATE OpenSSL::Crypto)
+target_link_libraries(sentinel_plugin_canary_file PRIVATE OpenSSL::Crypto)
+target_link_libraries(sentinel_plugin_pcap_carver PRIVATE OpenSSL::Crypto)
+
 install(TARGETS
     sentinel
     sentinel_plugin_scada_modbus
