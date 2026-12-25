@@ -15,12 +15,18 @@
 #include "modules/05_waf/api_logic_inspector.hpp"
 #include "modules/06_edr/process_tracker.hpp"
 #include "modules/07_epp_ngav/binary_pe_parser.hpp"
+#include "modules/08_nac/vlan_isolator.hpp"
+#include "modules/09_cwpp/container_watcher.hpp"
+#include "modules/10_bad/mouse_keystroke_nn.hpp"
+#include "modules/10_bad/tcp_fingerprinter.hpp"
 #include "modules/11_rasp/memory_hook_guard.hpp"
 #include "modules/11_rasp/sql_interceptor.hpp"
+#include "modules/12_itdr/ad_privilege_audit.hpp"
 #include "modules/13_ddos/syn_flood_guard.hpp"
 #include "modules/13_ddos/udp_rate_limiter.hpp"
 #include "modules/14_ato/geo_velocity_check.hpp"
 #include "modules/14_ato/login_velocity.hpp"
+#include "modules/15_ngfw/stateful_firewall.hpp"
 #include "modules/16_cdr/docx_sanitizer.hpp"
 #include "modules/16_cdr/pdf_sanitizer.hpp"
 #include "modules/18_cps_sec/modbus_parser.hpp"
@@ -411,7 +417,7 @@ int main()
 
         sentinel::modules::ndr::FlowAnalyzer fa;
         blackbox::SecurityEvent ev_short{};
-        ev_short.features = {0.5f}; // Only 1 element; previously caused OOB read!
+        ev_short.features = {0.5f};
         auto st = fa.extract_flow_stats(ev_short);
         require_cond(st.packet_count == 50 && std::isfinite(st.byte_count),
                      "FlowAnalyzer handles 1-element feature vector without OOB read");
@@ -442,11 +448,76 @@ int main()
         require_cond(stuffed, "LoginVelocityTracker flags >10 IP failures as credential stuffing");
     }
 
+    // 16. VLANIsolator (08_nac) & ContainerWatcher (09_cwpp)
+    {
+        sentinel::modules::nac::VLANIsolator nac(999);
+        std::string act;
+        require_cond(!nac.isolate_device("not_a_mac_or_ip", act),
+                     "VLANIsolator rejects invalid MAC/IP string");
+        require_cond(nac.isolate_device("00:11:22:33:44:55", act) && nac.is_isolated("00:11:22:33:44:55"),
+                     "VLANIsolator isolates valid MAC address");
+        require_cond(nac.restore_device("00:11:22:33:44:55") && !nac.is_isolated("00:11:22:33:44:55"),
+                     "VLANIsolator restores isolated device");
+
+        sentinel::modules::cwpp::ContainerWatcher cw;
+        uint32_t total = 99;
+        require_cond(!cw.record_anomaly("", total) && total == 0,
+                     "ContainerWatcher rejects empty container ID");
+        cw.track_container("ctr-priv", "busybox", true);
+        require_cond(cw.record_anomaly("ctr-priv", total) && total == 3,
+                     "ContainerWatcher weights privileged container anomaly (+1 init, +2 hit)");
+    }
+
+    // 17. MouseKeystrokeNN & TCPFingerprinter (10_bad)
+    {
+        sentinel::modules::bad::MouseKeystrokeNN mknn;
+        require_cond(mknn.evaluate_bot_probability({0.0f, 1.0f, std::numeric_limits<float>::quiet_NaN(), 3.0f, 4.0f, 5.0f}) >= 0.95f,
+                     "MouseKeystrokeNN fails closed on NaN trajectory");
+        require_cond(mknn.evaluate_bot_probability({0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f}) >= 0.95f,
+                     "MouseKeystrokeNN catches zero-jitter linear bot");
+        require_cond(mknn.evaluate_bot_probability({0.0f, 0.2f, 1.4f, 1.5f, 3.8f, 4.1f, 7.0f}) < 0.10f,
+                     "MouseKeystrokeNN passes natural high-entropy human motion");
+
+        sentinel::modules::bad::TCPFingerprinter tfp;
+        require_cond(tfp.is_automated_scanner(1024, 1460, 64), "TCPFingerprinter catches ZMap/Masscan 1024/1460");
+        require_cond(tfp.is_automated_scanner(29200, 64, 64), "TCPFingerprinter catches tiny MSS <128 probe");
+        require_cond(!tfp.is_automated_scanner(64240, 1460, 64), "TCPFingerprinter allows standard Linux TCP stack");
+    }
+
+    // 18. ADPrivilegeAudit (12_itdr) & StatefulFirewall (15_ngfw)
+    {
+        sentinel::modules::itdr::ADPrivilegeAudit ad;
+        std::string alert;
+        require_cond(ad.audit_event(4728, "Domain Admins", "j_smith", alert),
+                     "ADPrivilegeAudit catches Event 4728 Domain Admins");
+        require_cond(ad.audit_event(4732, "DnsAdmins", "svc_x", alert),
+                     "ADPrivilegeAudit catches Event 4732 DnsAdmins");
+        require_cond(ad.audit_event(4672, "", "SYSTEM_ADMIN", alert),
+                     "ADPrivilegeAudit catches Event 4672 case-insensitive ADMIN");
+        require_cond(!ad.audit_event(4728, "Marketing_Users", "j_smith", alert),
+                     "ADPrivilegeAudit ignores non-privileged group");
+
+        sentinel::modules::ngfw::StatefulFirewall fw;
+        sentinel::modules::ngfw::FlowKey fk{"10.240.0.101", "10.240.0.10", 51000, 502};
+        std::string anom;
+        require_cond(!fw.track_packet(fk, false, false, false, false, anom),
+                     "StatefulFirewall blocks TCP NULL scan");
+        require_cond(!fw.track_packet(fk, true, false, false, true, anom),
+                     "StatefulFirewall blocks SYN-RST illegal combo");
+        require_cond(!fw.track_packet(fk, false, false, true, false, anom),
+                     "StatefulFirewall blocks unsolicited FIN scan");
+        require_cond(fw.track_packet(fk, true, false, false, false, anom) &&
+                         fw.track_packet(fk, false, true, false, false, anom),
+                     "StatefulFirewall tracks SYN -> ACK -> ESTABLISHED");
+        require_cond(!fw.track_packet(fk, true, false, false, false, anom),
+                     "StatefulFirewall blocks SYN re-injection on ESTABLISHED flow");
+    }
+
     if (g_failures != 0)
     {
         std::cerr << "[-] TestModulesHardened FAILED checks: " << g_failures << std::endl;
         return 1;
     }
-    std::cout << "[+] TestModulesHardened: ALL Wave D1-D4 module assertions PASSED." << std::endl;
+    std::cout << "[+] TestModulesHardened: ALL Wave D1-D5 module assertions PASSED." << std::endl;
     return 0;
 }
