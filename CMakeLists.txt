@@ -524,12 +524,23 @@ add_executable(test_udp_ingress_and_model_router
     src/ingress/IngressManager.cpp
     src/ai/ModelRouter.cpp
     src/ai/ThreatCorrelator.cpp
+    src/sdk/NativePluginLoader.cpp
+    src/sdk/LuaHotReloadEngine.cpp
+    src/sdk/WasmSandbox.cpp
+    src/sdk/PluginSupervisor.cpp
+    src/nexus/KernelDropInjector.cpp
 )
 target_link_libraries(test_udp_ingress_and_model_router PRIVATE
+    ${LUAJIT_LIBRARIES}
+    ${BPF_LIB}
+    ${ELF_LIB}
+    OpenSSL::Crypto
     ${BLACKBOX_LIB}
     ${XINFER_LIB}
     ${SENTINELFS_LIB}
     Threads::Threads
+    ${CMAKE_DL_LIBS}
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasm3/build/source/libm3.a
 )
 if(SentinelCenturyPillars_FOUND)
     target_link_libraries(test_udp_ingress_and_model_router PRIVATE SentinelCenturyPillars::sentinel_century_pillars)
