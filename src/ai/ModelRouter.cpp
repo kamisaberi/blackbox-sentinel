@@ -136,9 +136,68 @@ namespace sentinel::ai
     }
 
 
+    float ModelRouter::score_output_tensor(
+        const float *in_ptr,
+        size_t in_count,
+        const float *out_ptr,
+        size_t out_count,
+        float tier1_score) noexcept
+    {
+        if (!out_ptr || out_count == 0)
+            return tier1_score;
 
+        // Case 1: Autoencoder (output dims == input dims) -> RMSE reconstruction loss
+        if (in_ptr && out_count == in_count && in_count > 1)
+        {
+            double mse = 0.0;
+            for (size_t i = 0; i < out_count; ++i)
+            {
+                const double diff = static_cast<double>(in_ptr[i]) - static_cast<double>(out_ptr[i]);
+                mse += diff * diff;
+            }
+            const float recon_loss = static_cast<float>(std::sqrt(mse / static_cast<double>(out_count)));
+            return std::clamp(std::max(tier1_score, recon_loss), 0.0f, 1.0f);
+        }
+
+        // Case 2: Scalar anomaly output (sigmoid if outside [0, 1])
+        if (out_count == 1)
+        {
+            const float v = out_ptr[0];
+            const float prob = (v >= 0.0f && v <= 1.0f) ? v : (1.0f / (1.0f + std::exp(-v)));
+            return std::clamp(std::max(tier1_score, prob), 0.0f, 1.0f);
+        }
+
+        // Case 3: Multi-class classifier (e.g. 2-class threat logits or ImageNet 1000-class ONNX Model Zoo)
+        float max_logit = out_ptr[0];
+        for (size_t i = 1; i < out_count; ++i)
+            max_logit = std::max(max_logit, out_ptr[i]);
+
+        double sum_exp = 0.0;
+        for (size_t i = 0; i < out_count; ++i)
+            sum_exp += std::exp(static_cast<double>(out_ptr[i] - max_logit));
+
+        if (out_count == 2 && sum_exp > 0.0)
+        {
+            const float attack_prob = static_cast<float>(std::exp(static_cast<double>(out_ptr[1] - max_logit)) / sum_exp);
+            return std::clamp(std::max(tier1_score, attack_prob), 0.0f, 1.0f);
+        }
+
+        // Normalized Shannon entropy [0, 1] for multi-class public models (prevents logit > 1 clamping!)
+        double entropy = 0.0;
+        for (size_t i = 0; i < out_count; ++i)
+        {
+            const double p = std::exp(static_cast<double>(out_ptr[i] - max_logit)) / sum_exp;
+            if (p > 1e-9)
+                entropy -= p * std::log(p);
+        }
+        const float norm_entropy = static_cast<float>(entropy / std::log(static_cast<double>(out_count)));
+        return std::clamp(std::max(tier1_score, norm_entropy), 0.0f, 1.0f);
+    }
 
     
+
+
+
     
 
 
