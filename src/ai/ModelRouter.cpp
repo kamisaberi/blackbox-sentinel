@@ -194,7 +194,58 @@ namespace sentinel::ai
         return std::clamp(std::max(tier1_score, norm_entropy), 0.0f, 1.0f);
     }
 
-    
+
+
+    float ModelRouter::execute_onnx_inference(
+        xinfer::Engine *engine,
+        const SentinelRawPacket &packet,
+        float tier1_score)
+    {
+        if (!engine)
+            return tier1_score;
+
+        try
+        {
+            const auto in_names = engine->input_names();
+            const auto out_names = engine->output_names();
+            const std::string in_name = in_names.empty() ? "input" : in_names.front();
+            const std::string out_name = out_names.empty() ? "scores" : out_names.front();
+
+            xinfer::Tensor &in_tensor = engine->get_input_tensor(in_name);
+            float *in_ptr = in_tensor.data<float>();
+            const size_t in_count = in_tensor.element_count();
+
+            if (!in_ptr || in_count == 0)
+                return tier1_score;
+
+            for (size_t i = 0; i < in_count; ++i)
+            {
+                if (packet.data && i < packet.length)
+                {
+                    in_ptr[i] = static_cast<float>(packet.data[i]) / 255.0f;
+                }
+                else
+                {
+                    in_ptr[i] = tier1_score;
+                }
+            }
+
+            engine->infer();
+
+            xinfer::Tensor &out_tensor = engine->get_output_tensor(out_name);
+            const float *out_ptr = out_tensor.data<float>();
+            const size_t out_count = out_tensor.element_count();
+
+            if (!out_ptr || out_count == 0)
+                return tier1_score;
+
+            return score_output_tensor(in_ptr, in_count, out_ptr, out_count, tier1_score);
+        }
+        catch (...)
+        {
+            return tier1_score;
+        }
+    }
 
 
 
