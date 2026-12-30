@@ -97,6 +97,14 @@ namespace sentinel::ai
         [[nodiscard]] size_t total_routes() const { return routes_.size(); }
         [[nodiscard]] size_t total_fusion_rules() const { return fusion_rules_.size(); }
 
+        /// Calibrated scoring helper for ONNX output tensors (RMSE / sigmoid / 2-class softmax / N-class entropy)
+        [[nodiscard]] static float score_output_tensor(
+            const float *in_ptr,
+            size_t in_count,
+            const float *out_ptr,
+            size_t out_count,
+            float tier1_score) noexcept;
+
     private:
         std::unordered_map<std::string, SensorRouteConfig> routes_;
         std::vector<CrossModalRule> fusion_rules_;
