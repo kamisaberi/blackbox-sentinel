@@ -516,3 +516,23 @@ target_link_libraries(test_modules_hardened PRIVATE
     Threads::Threads
 )
 add_test(NAME TestModulesHardened COMMAND test_modules_hardened)
+
+
+
+add_executable(test_udp_ingress_and_model_router
+    examples/12_test_udp_ingress_and_model_router.cpp
+    src/ingress/IngressManager.cpp
+    src/ai/ModelRouter.cpp
+    src/ai/ThreatCorrelator.cpp
+)
+target_link_libraries(test_udp_ingress_and_model_router PRIVATE
+    ${BLACKBOX_LIB}
+    ${XINFER_LIB}
+    ${SENTINELFS_LIB}
+    Threads::Threads
+)
+if(SentinelCenturyPillars_FOUND)
+    target_link_libraries(test_udp_ingress_and_model_router PRIVATE SentinelCenturyPillars::sentinel_century_pillars)
+    target_compile_definitions(test_udp_ingress_and_model_router PRIVATE SENTINEL_HAS_CENTURY_PILLARS=1)
+endif()
+add_test(NAME TestUdpIngressAndModelRouter COMMAND test_udp_ingress_and_model_router)
